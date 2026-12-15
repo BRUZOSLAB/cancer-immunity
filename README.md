@@ -8,6 +8,17 @@ These are the Slurm job scripts as they ran on the lab cluster. Paths are site-s
 they are kept verbatim rather than parameterized so the record matches what produced the
 results. To run elsewhere, edit the paths at the top of each script.
 
+```
+scripts/
+  make_intervals.sbatch        16 HaplotypeCaller interval chunks, cut only at runs of N
+  make_intervals64.sbatch      the same at 64 chunks, for the one outsized sample
+  hc_gvcf.sbatch               HaplotypeCaller -ERC GVCF, one sample per array task
+  hc_bigsample_chunk.sbatch    the same calling split into 64 one-CPU tasks
+  hc_bigsample_merge.sbatch    merge, validate and publish those 64 chunks
+  make_callregions.sh          Manta --callRegions: the 19 chromosomes
+  manta_sv.sbatch              Manta germline SV, one sample per array task
+```
+
 ## Cohort and inputs
 
 563 whole-genome libraries: 462 healthy, 61 tumor (hemolymph), 38 matched host tissue,
@@ -77,6 +88,38 @@ autofs and has dropped out mid-run before, which failed every queued task within
 | samtools / bcftools / htslib | 1.24 |
 | bwa-mem2 (alignment, upstream of this repo) | 2.2.1 |
 | Slurm | 22.05.8 |
+
+## Running it
+
+Each array task reads one row of a tab-separated sample sheet (`idx`, `sample`, `group`,
+`dna_prep`, `fastq_gb`) selected by `SLURM_ARRAY_TASK_ID`, and writes to the folder given in
+`OUT`:
+
+```bash
+# one-time: interval lists (HaplotypeCaller) and call regions (Manta)
+sbatch scripts/make_intervals.sbatch
+bash   scripts/make_callregions.sh
+
+# per-sample GVCFs, 16 tasks at a time; the largest sample is run separately (see above)
+OUT=/path/to/results sbatch --array=2-462%16 scripts/hc_gvcf.sbatch
+
+# per-sample structural variants
+OUT=/path/to/results sbatch --array=1-563%8 scripts/manta_sv.sbatch
+```
+
+Results land in `OUT/GVCF` or `OUT/SV` and `OUT/QC`. Resubmitting the same array is safe:
+finished samples are detected from their QC row and skipped.
+
+## Status
+
+Healthy-cohort GVCFs are in progress (462 samples; the 117.8 GB outlier is done), followed by
+the tumor and host samples through the identical pipeline. Manta has run end to end on the
+smallest library (about 4× depth, 8 minutes; output checksums verified), and a median-size
+library is being tested before the full SV array. Expect noisy calls at that depth: the
+smallest library gives 20,117 records, of which 5,064 pass Manta's filters, and most
+genotypes are homozygous-alternate, which may partly reflect the reference being a
+different individual and low-depth genotyping. Calls are germline throughout: no tumor mode and no
+somatic caller.
 
 ## Not in this repo
 
